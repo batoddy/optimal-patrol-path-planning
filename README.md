@@ -35,30 +35,32 @@ Seçilen gözlem noktaları arasındaki mesafe Öklid uzaklığıyla hesaplanır
 
 ---
 
-## 2. Paket Yapısı
+## 2. Depo ve Paket Yapısı
 
 ```text
-plan_patrol/
-├── config/
-│   └── burger.yaml           # Nav2 + AMCL + Regulated Pure Pursuit parametreleri
-├── maps/
-│   ├── map.pgm               # Ortam haritası
-│   └── map.yaml              # Harita meta verileri (çözünürlük: 0.05 m)
-├── include/plan_patrol/
-│   ├── map_utils.hpp         # Harita okuma, koordinat dönüşümü, flood_fill
-│   ├── candidates.hpp        # Aday nokta üretimi ve duvar güvenliği
-│   ├── art_gallery.hpp       # Raycasting ve Greedy Set Cover nokta seçimi
-│   ├── tsp.hpp               # Harita mesafe matrisi ve TSP rota sıralaması
-│   ├── drawing.hpp           # Harita ve plan görselleştirme (OpenCV)
-│   └── points_file.hpp       # CSV okuma/yazma
-├── src/
-│   ├── plan_patrol_node.cpp  # 1) Devriye noktalarını planlar (CSV + PNG)
-│   ├── patrol_node.cpp       # 2) Noktaları NavigateToPose ile gezdirir
-│   ├── coverage_node.cpp     # 3) Süre, mesafe ve görülme oranını ölçer
-│   └── ...                   # Ortak kütüphane kaynak dosyaları
-├── scripts/
-│   └── plot_coverage.py      # CSV çıktılarından zaman ve mesafe grafiği çizer
-└── results/                  # Örnek deney çıktıları (CSV ve PNG)
+robotlar_ws/
+├── README.md
+└── src/plan_patrol/
+    ├── config/
+    │   └── burger.yaml           # Nav2 + AMCL + Regulated Pure Pursuit parametreleri
+    ├── maps/
+    │   ├── map.pgm               # Ortam haritası
+    │   └── map.yaml              # Harita meta verileri (çözünürlük: 0.05 m)
+    ├── include/plan_patrol/
+    │   ├── map_utils.hpp         # Harita okuma, koordinat dönüşümü, flood_fill
+    │   ├── candidates.hpp        # Aday nokta üretimi ve duvar güvenliği
+    │   ├── art_gallery.hpp       # Raycasting ve Greedy Set Cover nokta seçimi
+    │   ├── tsp.hpp               # Harita mesafe matrisi ve TSP rota sıralaması
+    │   ├── drawing.hpp           # Harita ve plan görselleştirme (OpenCV)
+    │   └── points_file.hpp       # CSV okuma/yazma
+    ├── src/
+    │   ├── plan_patrol_node.cpp  # 1) Devriye noktalarını planlar (CSV + PNG)
+    │   ├── patrol_node.cpp       # 2) Noktaları NavigateToPose ile gezdirir
+    │   ├── coverage_node.cpp     # 3) Süre, mesafe ve görülme oranını ölçer
+    │   └── ...                   # Ortak kütüphane kaynak dosyaları
+    ├── scripts/
+    │   └── plot_coverage.py      # CSV çıktılarından zaman ve mesafe grafiği çizer
+    └── results/                  # Örnek deney çıktıları (CSV ve PNG)
 ```
 
 ---
