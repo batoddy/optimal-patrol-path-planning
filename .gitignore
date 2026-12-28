@@ -1,0 +1,12 @@
+# colcon çıktıları
+build/
+install/
+log/
+
+# editör ve Python
+.vscode/
+__pycache__/
+
+# bize ait olmayan dosyalar: ödev metni ve dersin örnek paketi
+hw4.pdf
+src/plan_goal_nav_ros2/
