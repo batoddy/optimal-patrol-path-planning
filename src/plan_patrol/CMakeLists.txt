@@ -5,60 +5,57 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 
-# find dependencies
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+find_package(ament_cmake REQUIRED)
+find_package(ament_index_cpp REQUIRED)
 find_package(nav2_map_server REQUIRED)
+find_package(nav2_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(OpenCV REQUIRED)
-find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_action REQUIRED)
-find_package(nav2_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(tf2_ros REQUIRED)
 
+# Programların ortak kullandığı kod
+add_library(patrol_common STATIC
+  src/art_gallery.cpp
+  src/candidates.cpp
+  src/drawing.cpp
+  src/map_utils.cpp
+  src/points_file.cpp
+  src/tsp.cpp)
+target_include_directories(patrol_common PUBLIC include)
+ament_target_dependencies(patrol_common nav2_map_server nav_msgs)
+target_link_libraries(patrol_common ${OpenCV_LIBS})
+
+# 1) Planlama: devriye noktalarını hesaplar
 add_executable(plan_patrol_node src/plan_patrol_node.cpp)
-target_include_directories(plan_patrol_node PUBLIC
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-  $<INSTALL_INTERFACE:include/${PROJECT_NAME}>)
-target_compile_features(plan_patrol_node PUBLIC c_std_99 cxx_std_17)  # Require C99 and C++17
-ament_target_dependencies(plan_patrol_node
-  "rclcpp"
-  "nav2_map_server"
-  "nav_msgs"
-)
-target_link_libraries(plan_patrol_node ${OpenCV_LIBS})
+ament_target_dependencies(plan_patrol_node ament_index_cpp rclcpp)
+target_link_libraries(plan_patrol_node patrol_common)
 
-# Değerlendirme: robot gezerken görülen alanı kaydeder
-add_executable(coverage_node src/coverage_node.cpp)
-target_compile_features(coverage_node PUBLIC cxx_std_17)
-ament_target_dependencies(coverage_node
-  "rclcpp"
-  "nav2_map_server"
-  "nav_msgs"
-  "sensor_msgs"
-  "tf2_ros"
-)
-target_link_libraries(coverage_node ${OpenCV_LIBS})
-
-# Devriye: noktaları NavigateToPose ile sırayla gezer
+# 2) Devriye: noktaları NavigateToPose ile sırayla gezer
 add_executable(patrol_node src/patrol_node.cpp)
-target_compile_features(patrol_node PUBLIC cxx_std_17)
-ament_target_dependencies(patrol_node
-  "rclcpp"
-  "rclcpp_action"
-  "nav2_msgs"
-)
+ament_target_dependencies(patrol_node nav2_msgs rclcpp rclcpp_action)
+target_link_libraries(patrol_node patrol_common)
 
-install(TARGETS plan_patrol_node coverage_node patrol_node
+# 3) Ölçüm: robot gezerken görülen alanı kaydeder
+add_executable(coverage_node src/coverage_node.cpp)
+ament_target_dependencies(coverage_node ament_index_cpp rclcpp sensor_msgs tf2_ros)
+target_link_libraries(coverage_node patrol_common)
+
+install(TARGETS plan_patrol_node patrol_node coverage_node
   DESTINATION lib/${PROJECT_NAME})
 
-# Nav2 ayar dosyası
-install(DIRECTORY config
-  DESTINATION share/${PROJECT_NAME})
-
-# Grafik betiği
+# 4) Grafik betiği
 install(PROGRAMS scripts/plot_coverage.py
   DESTINATION lib/${PROJECT_NAME})
+
+# Nav2 ayarları ve harita
+install(DIRECTORY config maps
+  DESTINATION share/${PROJECT_NAME})
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)

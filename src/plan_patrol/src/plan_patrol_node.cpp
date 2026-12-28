@@ -1,71 +1,78 @@
+// Devriye noktalarını haritadan hesaplar, CSV'ye yazar ve planı resim olarak kaydeder
 #include <cstdio>
+#include <memory>
+#include <string>
+#include <vector>
 
+#include "ament_index_cpp/get_package_share_directory.hpp"
 #include "rclcpp/rclcpp.hpp"
-#include "draw_map.hpp"
-#include "draw_selected.hpp"
-#include "find_points.hpp"
-#include "order_points.hpp"
-#include "points_file.hpp"
-#include "read_map.hpp"
-#include "select_points.hpp"
+
+#include "plan_patrol/art_gallery.hpp"
+#include "plan_patrol/candidates.hpp"
+#include "plan_patrol/drawing.hpp"
+#include "plan_patrol/map_utils.hpp"
+#include "plan_patrol/points_file.hpp"
+#include "plan_patrol/tsp.hpp"
 
 int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
   auto node = std::make_shared<rclcpp::Node>("plan_patrol_node");
 
-  // parametre adı, varsayılan değer
-  const std::string map_yaml =
-    node->declare_parameter<std::string>("map_yaml", "map.yaml");
-  const std::string points_file =
-    node->declare_parameter<std::string>("points", "noktalar.csv");
+  // Dosyalar
+  const std::string default_map = ament_index_cpp::get_package_share_directory("plan_patrol") + "/maps/map.yaml";
+  const std::string map_yaml = node->declare_parameter<std::string>("map_yaml", default_map);
+  const std::string points_file = node->declare_parameter<std::string>("points", "noktalar.csv");
+  const std::string image_file = node->declare_parameter<std::string>("image", "rota.png");
 
+  // Planlama ayarları
+  const double spacing = node->declare_parameter<double>("point_spacing", 0.5);    // adaylar arası mesafe (m)
+  const double margin = node->declare_parameter<double>("wall_margin", 0.2);       // duvara en az mesafe (m)
+  const double range = node->declare_parameter<double>("lidar_range", 3.5);        // lidar menzili (m)
+  const double target = node->declare_parameter<double>("target_coverage", 0.99);  // görülmesi istenen oran
+
+  // 1) Harita ve robotun ulaşabildiği alan. Robot haritadaki (0, 0)'dan başlar
   nav_msgs::msg::OccupancyGrid map;
-
-  read_map(map_yaml.c_str(), map);
-
-  // Robotun başladığı hücre: haritadaki (0, 0)
-  Cell start;
-  start.row = (0.0 - map.info.origin.position.y) / map.info.resolution;
-  start.col = (0.0 - map.info.origin.position.x) / map.info.resolution;
-
-  // Robotun ulaşabildiği alan
+  if (!read_map(map_yaml, map))
+  {
+    return 1;
+  }
+  const Cell start = to_cell(map, 0.0, 0.0);
   nav_msgs::msg::OccupancyGrid free_area;
-  const int sayi = flood_fill(map, start, free_area);
-  printf("gezilebilir: %d hucre\n", sayi);
+  const int free_count = flood_fill(map, start, free_area);
+  printf("gezilebilir: %d hucre\n", free_count);
+  if (free_count == 0)
+  {
+    printf("Robotun baslangici bos alanda degil\n");
+    return 1;
+  }
 
-  // Aday noktalar: 0.5 m aralıklı, duvardan en az 0.3 m uzakta
-  const std::vector<Cell> points = find_points(free_area, start, 0.5);
-  const std::vector<Cell> safe_points = remove_unsafe(free_area, points, 0.3);
-  printf("nokta: %zu  guvenli: %zu\n", points.size(), safe_points.size());
+  // 2) Aday noktalar
+  const std::vector<Cell> points = find_points(free_area, start, spacing);
+  const std::vector<Cell> safe_points = remove_unsafe(free_area, points, margin);
+  printf("aday: %zu  guvenli: %zu\n", points.size(), safe_points.size());
 
-  // Sanat galerisi: evin %99'u görülene kadar en çok yeni yer gösteren noktayı seç
-  const std::vector<Cell> selected = select_points(free_area, safe_points, start, 3.5, 0.99);
-  printf("secilen: %zu nokta\n", selected.size() - 1);
+  // 3) Noktaları seç (sanat galerisi) ve sırala (TSP)
+  const std::vector<Cell> selected = select_points(free_area, safe_points, start, range, target);
+  const std::vector<Cell> route = order_points(free_area, selected, margin);
 
-  // TSP: seçilen noktaları en kısa yola göre sırala. route[0] robotun başlangıcı
-  const std::vector<Cell> route = order_points(free_area, selected, 0.3);
-
-  // Hücreleri metreye çevir. Robot zaten başlangıçta olduğu için route[0] yazılmaz
-  std::vector<Point> devriye;
+  // 4) CSV'ye yaz. route[0] robotun başlangıcı olduğu için yazılmaz
+  std::vector<Point> patrol;
   for (size_t i = 1; i < route.size(); i++)
   {
-    Point p;
-    p.x = map.info.origin.position.x + (route[i].col + 0.5) * map.info.resolution;
-    p.y = map.info.origin.position.y + (route[i].row + 0.5) * map.info.resolution;
-    devriye.push_back(p);
+    patrol.push_back(to_point(map, route[i]));
   }
-  write_points(points_file, devriye);
-  printf("%zu devriye noktasi yazildi: %s\n", devriye.size(), points_file.c_str());
+  if (!write_points(points_file, patrol))
+  {
+    return 1;
+  }
+  printf("%zu devriye noktasi yazildi: %s\n", patrol.size(), points_file.c_str());
 
-  cv::Mat img = paint_area(map, free_area);
-  draw_points(img, points, cv::Vec3b(0, 0, 255));        // elenenler kırmızı kalır
-  draw_points(img, safe_points, cv::Vec3b(0, 150, 0));   // güvenliler yeşil
-  cv::resize(img, img, cv::Size(), 3, 3, cv::INTER_NEAREST);   // 3 kat büyüt
-  draw_selected(img, route, 3);   // numaralar gezme sırası
-  cv::imwrite("rota.png", img);   // resmi kaydet
-  cv::imshow("harita.png", img);
-  cv::waitKey(0);   // bir tuşa basılana kadar bekle
+  // 5) Resmi kaydet ve göster
+  const cv::Mat img = draw_plan(map, free_area, points, safe_points, route);
+  cv::imwrite(image_file, img);
+  cv::imshow("Devriye rotasi", img);
+  cv::waitKey(0);   // pencerede bir tuşa basılana kadar bekle
 
   rclcpp::shutdown();
   return 0;

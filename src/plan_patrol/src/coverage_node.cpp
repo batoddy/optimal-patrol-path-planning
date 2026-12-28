@@ -1,18 +1,63 @@
+// Robot gezerken lidarın gördüğü alanı ölçer: süre, mesafe ve görülme oranını CSV'ye yazar
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
+#include "ament_index_cpp/get_package_share_directory.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "tf2_ros/buffer.h"
 #include "tf2_ros/transform_listener.h"
 
-#include "draw_map.hpp"
-#include "mark_scan.hpp"
-#include "read_map.hpp"
+#include "plan_patrol/drawing.hpp"
+#include "plan_patrol/map_utils.hpp"
+
+// Lidar ışınlarının geçtiği gezilebilir hücreleri seen'de 0 (görüldü) yapar
+// x, y, yaw: lidarın haritadaki konumu ve yönü
+// Yeni görülen hücre sayısını döndürür
+int mark_scan(const nav_msgs::msg::OccupancyGrid& free_area, const sensor_msgs::msg::LaserScan& scan,
+  double x, double y, double yaw, nav_msgs::msg::OccupancyGrid& seen)
+{
+  const int w = free_area.info.width;
+  const double step = free_area.info.resolution / 2;   // yarım hücrelik adımlar
+  int new_count = 0;
+
+  for (size_t k = 0; k < scan.ranges.size(); k++)
+  {
+    // Işın bir şeye çarpmadıysa (inf) menzilin sonuna kadar boş demektir
+    double distance = scan.ranges[k];
+    if (std::isinf(distance) || distance > scan.range_max)
+    {
+      distance = scan.range_max;
+    }
+
+    const double angle = yaw + scan.angle_min + k * scan.angle_increment;
+    bool blocked = std::isnan(distance) || distance < scan.range_min;   // bozuk ölçümü atla
+
+    // Ölçülen mesafeye kadar ilerle
+    for (double d = 0.0; d <= distance && !blocked; d += step)
+    {
+      const Cell c = to_cell(free_area, x + d * std::cos(angle), y + d * std::sin(angle));
+      const int i = c.row * w + c.col;
+
+      if (!in_map(free_area, c.row, c.col) || free_area.data[i] != 0)
+      {
+        blocked = true;   // haritadaki duvara geldi
+      }
+      else if (seen.data[i] != 0)
+      {
+        seen.data[i] = 0;
+        new_count++;
+      }
+    }
+  }
+  return new_count;
+}
 
 class CoverageNode : public rclcpp::Node
 {
@@ -20,7 +65,8 @@ public:
   CoverageNode()
   : Node("coverage_node"), tf_buffer_(get_clock()), tf_listener_(tf_buffer_)
   {
-    const std::string map_yaml = declare_parameter<std::string>("map_yaml", "map.yaml");
+    const std::string default_map = ament_index_cpp::get_package_share_directory("plan_patrol") + "/maps/map.yaml";
+    const std::string map_yaml = declare_parameter<std::string>("map_yaml", default_map);
     name_ = declare_parameter<std::string>("name", "rota1");   // çıktı: rota1.csv, rota1.png
 
     // Eski bir kaydın üzerine yazma
@@ -28,17 +74,14 @@ public:
     {
       throw std::runtime_error(name_ + ".csv zaten var, baska bir name ver");
     }
-    if (read_map(map_yaml.c_str(), map_) != 0)
+    if (!read_map(map_yaml, map_))
     {
       throw std::runtime_error("harita okunamadi");
     }
 
     // Payda: robotun ulaşabildiği hücreler. Haritadaki (0, 0)'dan yayılır
-    Cell start;
-    start.row = (0.0 - map_.info.origin.position.y) / map_.info.resolution;
-    start.col = (0.0 - map_.info.origin.position.x) / map_.info.resolution;
-    toplam_ = flood_fill(map_, start, free_area_);
-    if (toplam_ == 0)
+    total_count_ = flood_fill(map_, to_cell(map_, 0.0, 0.0), free_area_);
+    if (total_count_ == 0)
     {
       throw std::runtime_error("gezilebilir alan bulunamadi");
     }
@@ -58,31 +101,36 @@ public:
   // Kapanırken son satırı, özeti ve resmi yazar
   void save()
   {
-    if (basladi_)
+    if (started_)
     {
-      write_row(son_hareket_);
+      write_row(last_motion_time_);
       printf("toplam sure: %.1f s\ntoplam mesafe: %.2f m\ngorulme orani: %%%.2f\n",
-        son_hareket_ - baslangic_, mesafe_, 100.0 * gorulen_ / toplam_);
+        last_motion_time_ - start_time_, distance_, 100.0 * seen_ratio());
     }
     else
     {
       printf("robot hic hareket etmedi, kayit yok\n");
     }
-    cv::imwrite(name_ + ".png", paint_area(map_, seen_));
+    cv::imwrite(name_ + ".png", draw_area(map_, seen_));
   }
 
 private:
+  double seen_ratio() const
+  {
+    return double(seen_count_) / total_count_;
+  }
+
   void clear_seen()
   {
     seen_ = free_area_;
     seen_.data.assign(free_area_.data.size(), 100);
-    gorulen_ = 0;
+    seen_count_ = 0;
   }
 
-  void write_row(double zaman)
+  void write_row(double time)
   {
-    csv_ << zaman - baslangic_ << "," << mesafe_ << "," << double(gorulen_) / toplam_ << std::endl;
-    son_satir_ = zaman;
+    csv_ << time - start_time_ << "," << distance_ << "," << seen_ratio() << std::endl;
+    last_row_time_ = time;
   }
 
   // Lidar: görülen hücreleri işaretle
@@ -101,7 +149,7 @@ private:
     }
 
     // Hareket başlayana kadar sadece son taramayı tut, konum düzeltilirse eskisi kalmasın
-    if (!basladi_)
+    if (!started_)
     {
       clear_seen();
     }
@@ -109,41 +157,41 @@ private:
     const auto& t = tf.transform.translation;
     const auto& q = tf.transform.rotation;
     const double yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
-    gorulen_ += mark_scan(free_area_, *scan, t.x, t.y, yaw, seen_);
-    konum_var_ = true;
+    seen_count_ += mark_scan(free_area_, *scan, t.x, t.y, yaw, seen_);
+    has_pose_ = true;
   }
 
   // Odometri: mesafeyi biriktir, saniyede bir satır yaz
   void odom_callback(const nav_msgs::msg::Odometry::SharedPtr odom)
   {
-    const double zaman = rclcpp::Time(odom->header.stamp).seconds();
+    const double time = rclcpp::Time(odom->header.stamp).seconds();
     const double x = odom->pose.pose.position.x;
     const double y = odom->pose.pose.position.y;
-    const bool hareketli = std::abs(odom->twist.twist.linear.x) > 0.01 || std::abs(odom->twist.twist.angular.z) > 0.05;
+    const bool moving = std::abs(odom->twist.twist.linear.x) > 0.01 || std::abs(odom->twist.twist.angular.z) > 0.05;
 
     // Süre robot ilk hareket ettiğinde başlar
-    if (!basladi_ && konum_var_ && hareketli)
+    if (!started_ && has_pose_ && moving)
     {
-      basladi_ = true;
-      baslangic_ = zaman;
-      son_hareket_ = zaman;
-      son_x_ = x;
-      son_y_ = y;
-      write_row(zaman);
+      started_ = true;
+      start_time_ = time;
+      last_motion_time_ = time;
+      last_x_ = x;
+      last_y_ = y;
+      write_row(time);
       RCLCPP_INFO(get_logger(), "Kayit basladi");
     }
 
-    if (basladi_ && hareketli)
+    if (started_ && moving)
     {
-      mesafe_ += std::hypot(x - son_x_, y - son_y_);
-      son_x_ = x;
-      son_y_ = y;
-      son_hareket_ = zaman;
+      distance_ += std::hypot(x - last_x_, y - last_y_);
+      last_x_ = x;
+      last_y_ = y;
+      last_motion_time_ = time;
 
-      if (zaman - son_satir_ >= 1.0)
+      if (time - last_row_time_ >= 1.0)
       {
-        write_row(zaman);
-        RCLCPP_INFO(get_logger(), "%.0f s  %.1f m  gorulen: %%%.1f", zaman - baslangic_, mesafe_, 100.0 * gorulen_ / toplam_);
+        write_row(time);
+        RCLCPP_INFO(get_logger(), "%.0f s  %.1f m  gorulen: %%%.1f", time - start_time_, distance_, 100.0 * seen_ratio());
       }
     }
   }
@@ -157,12 +205,12 @@ private:
   std::string name_;
   std::ofstream csv_;
 
-  int toplam_ = 0;    // gezilebilir hücre
-  int gorulen_ = 0;   // görülen hücre
-  bool konum_var_ = false;
-  bool basladi_ = false;
-  double baslangic_ = 0.0, son_hareket_ = 0.0, son_satir_ = 0.0;
-  double mesafe_ = 0.0, son_x_ = 0.0, son_y_ = 0.0;
+  int total_count_ = 0;   // gezilebilir hücre
+  int seen_count_ = 0;    // görülen hücre
+  bool has_pose_ = false;
+  bool started_ = false;
+  double start_time_ = 0.0, last_motion_time_ = 0.0, last_row_time_ = 0.0;
+  double distance_ = 0.0, last_x_ = 0.0, last_y_ = 0.0;
 };
 
 int main(int argc, char ** argv)
