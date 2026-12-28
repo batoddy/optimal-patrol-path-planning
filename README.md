@@ -157,10 +157,10 @@ Bu komut, zamana ve kat edilen mesafeye göre görülme oranı grafiklerini `gra
 
 ## 5. Örnek Çıktılar
 
-Varsayılan parametrelerle (`point_spacing=0.5`, `wall_margin=0.2`, `lidar_range=3.5`, `target_coverage=0.99`) `house.world` haritası üzerinde yapılan deney sonuçları `results/` dizininde yer almaktadır.
+Varsayılan parametrelerle (`point_spacing=0.5`, `wall_margin=0.2`, `lidar_range=3.5`, `target_coverage=0.99`) `house.world` haritası üzerinde yapılan deney sonuçları `src/plan_patrol/results/` dizininde yer almaktadır.
 
 ### 5.1. Planlanan Devriye Noktaları ve Rota
-Algoritma, başlangıç konumu `(0, 0)` haricinde **9 devriye noktası** seçmiş ve TSP ile en kısa gezme sırasına dizmiştir (`results/noktalar.csv`):
+Algoritma, başlangıç konumu `(0, 0)` haricinde **9 devriye noktası** seçmiş ve TSP ile en kısa gezme sırasına dizmiştir (`src/plan_patrol/results/noktalar.csv`):
 
 | Sıra | `x` (m) | `y` (m) |
 | :---: | :---: | :---: |
@@ -174,7 +174,7 @@ Algoritma, başlangıç konumu `(0, 0)` haricinde **9 devriye noktası** seçmi�
 | 8 | `-7.98` | `0.49` |
 | 9 | `-7.98` | `-3.01` |
 
-![Planlanan Devriye Rotası](results/rota.png)
+![Planlanan Devriye Rotası](src/plan_patrol/results/rota.png)
 
 *Yeşil `0` dairesi robotun başlangıç konumunu, kırmızı numaralı daireler TSP ile sıralanmış devriye noktalarını, yeşil noktalar güvenli aday ızgarasını, kırmızı noktalar duvar payı nedeniyle elenen adayları göstermektedir.*
 
@@ -189,12 +189,12 @@ Algoritma, başlangıç konumu `(0, 0)` haricinde **9 devriye noktası** seçmi�
 
 ### 5.3. Zamana ve Mesafeye Göre Görülme Oranı Grafikleri
 
-![Zamana ve Mesafeye Göre Görülme Oranı Grafikleri](results/grafik.png)
+![Zamana ve Mesafeye Göre Görülme Oranı Grafikleri](src/plan_patrol/results/grafik.png)
 
 *Grafikte `60–100 s` (`12–21 m`) aralığındaki yatay seyir, robotun sağ alt odadan (`4` numaralı nokta) çıkıp daha önce taranmış olan orta koridordan sol bölgeye (`5` numaralı nokta) geçişini yansıtmaktadır; sol odaya girilmesiyle birlikte kapsama oranı hızla yükselerek `%99.69` seviyesine ulaşmaktadır.*
 
 ### 5.4. Devriye Sonunda Görülen Gezilebilir Alan
 
-![Devriye Sonunda Görülen Alan](results/last.png)
+![Devriye Sonunda Görülen Alan](src/plan_patrol/results/last.png)
 
 *Açık mavi alanlar devriye boyunca lidar tarafından görülen gezilebilir hücreleri, beyaz kalan çok küçük bölgeler ise mobilya/duvar arkası kör noktaları (`%0.31`) göstermektedir.*

@@ -11,6 +11,3 @@ __pycache__/
 hw4.pdf
 src/plan_goal_nav_ros2/
 
-# programların çalışma klasörüne yazdığı çıktılar (saklanacaklar src/plan_patrol/results içinde)
-/*.csv
-/*.png
